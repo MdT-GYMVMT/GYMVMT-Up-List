@@ -1,3 +1,4 @@
+
 <!doctype html>
 <html lang="en">
 <head>
@@ -43,7 +44,7 @@ footer{text-align:center;color:#89939c;font-size:12px;margin-top:24px}
 <div class="tabs"><button class="active" data-tab="rotation">Rotation</button><button data-tab="history">Walk-in history</button><button id="managerTab" data-tab="manager" class="hidden">Manager controls</button></div>
 <section class="panel" id="rotation"><h2>Rotation order</h2><div id="rotationList"></div></section>
 <section class="panel hidden" id="history"><h2>Recent walk-ins</h2><p class="tiny">Records are retained when ranking changes or the daily rotation resets.</p><div id="historyList"></div></section>
-<section class="panel hidden" id="manager"><h2>Manager controls</h2><p class="muted">Change the order and save it. Ranking changes apply immediately.</p><div id="rankEditor"></div><div class="row" style="margin-top:12px"><button class="primary" id="saveRank">Save ranking</button><button class="light" id="reset">Reset today's rotation</button></div><h2 style="margin-top:22px">Availability</h2><p class="muted">Unavailable consultants are skipped until marked available again.</p><div id="availability"></div></section>
+<section class="panel hidden" id="manager"><h2>Manager controls</h2><p class="muted">Change the order and save it. Ranking changes apply immediately.</p><div id="rankEditor"></div><div class="row" style="margin-top:12px"><button class="primary" id="saveRank">Save ranking</button><button class="light" id="reset">Reset today's rotation</button></div><h2 style="margin-top:22px">Availability</h2><p class="muted">Unavailable consultants are skipped. When you mark a returning consultant available, they move to the front and become next up.</p><div id="availability"></div></section>
 <div id="status" class="notice hidden"></div>
 </main><footer>GYMVMT Up-List</footer></div>
 <script>
@@ -80,16 +81,19 @@ function renderHistory(){
  if(!data.history.length){$('historyList').innerHTML='<p class="muted">No walk-ins recorded yet.</p>';return;}
  data.history.forEach(x=>{const el=document.createElement('div');el.className='historyrow';el.innerHTML=`<div><b>${esc(x.consultant)}</b><div class="tiny">${new Date(x.created_at).toLocaleString()}</div></div><span class="pill">Walk-in</span>`;$('historyList').appendChild(el);});
 }
-function renderManager(){
+function renderManager(resetDraft=true){
+ if(resetDraft) draft=[...data.ranking];
+ renderRankEditor();
+ $('availability').innerHTML='';
+ data.ranking.forEach(name=>{const el=document.createElement('label');el.className='person';el.innerHTML=`<span>${esc(name)}</span><span><input type="checkbox" ${data.unavailable.includes(name)?'':'checked'}> Available</span>`;el.querySelector('input').onchange=async e=>{try{await rpc('set_consultant_available',{p_name:name,p_available:e.target.checked,p_manager_pin:managerPin});await refresh();status(e.target.checked?name+' is back and is now next up.':name+' marked unavailable; the next available consultant will be up.','ok');}catch(err){status(err.message,'error');}};$('availability').appendChild(el);});
+}
+function renderRankEditor(){
  $('rankEditor').innerHTML='';
- draft=[...data.ranking];
- draft.forEach((name,i)=>{const el=document.createElement('div');el.className='person';el.innerHTML=`<b><span class="rank">${i+1}</span>${esc(name)}</b><div class="row"><button class="light" data-up="${i}" ${i===0?'disabled':''}>↑</button><button class="light" data-down="${i}" ${i===2?'disabled':''}>↓</button></div>`;$('rankEditor').appendChild(el);});
+ draft.forEach((name,i)=>{const el=document.createElement('div');el.className='person';el.innerHTML=`<b><span class="rank">${i+1}</span>${esc(name)}</b><div class="row"><button class="light" data-up="${i}" ${i===0?'disabled':''}>↑</button><button class="light" data-down="${i===draft.length-1?'':i}" ${i===draft.length-1?'disabled':''}>↓</button></div>`;$('rankEditor').appendChild(el);});
  $('rankEditor').querySelectorAll('[data-up]').forEach(b=>b.onclick=()=>move(+b.dataset.up,-1));
  $('rankEditor').querySelectorAll('[data-down]').forEach(b=>b.onclick=()=>move(+b.dataset.down,1));
- $('availability').innerHTML='';
- data.ranking.forEach(name=>{const el=document.createElement('label');el.className='person';el.innerHTML=`<span>${esc(name)}</span><span><input type="checkbox" ${data.unavailable.includes(name)?'':'checked'}> Available</span>`;el.querySelector('input').onchange=async e=>{try{await rpc('set_consultant_available',{p_name:name,p_available:e.target.checked,p_manager_pin:managerPin});await refresh();status(name+' availability updated.','ok');}catch(err){status(err.message,'error');}};$('availability').appendChild(el);});
 }
-function move(i,d){[draft[i],draft[i+d]]=[draft[i+d],draft[i]];renderManager();}
+function move(i,d){if(i+d<0||i+d>=draft.length)return;[draft[i],draft[i+d]]=[draft[i+d],draft[i]];renderManager(false);}
 $('role').onchange=()=>{const m=$('role').value==='Manager';$('managerUnlock').classList.toggle('hidden',!m);$('managerTab').classList.toggle('hidden',!m||!managerUnlocked);$('fdaActions').classList.toggle('hidden',$('role').value!=='FDA');if(!m){managerUnlocked=false;managerPin='';}if(m&&managerUnlocked)renderManager();};
 $('unlock').onclick=async()=>{managerPin=$('pin').value;if(!managerPin){status('Enter the manager PIN.','error');return;}try{const ok=await rpc('check_manager_pin',{p_pin:managerPin});if(!ok)throw Error('Incorrect manager PIN.');managerUnlocked=true;$('managerTab').classList.remove('hidden');renderManager();status('Manager controls unlocked on this device.','ok');}catch(e){managerUnlocked=false;status(e.message,'error');}};
 $('saveRank').onclick=async()=>{try{await rpc('set_uplist_ranking',{p_ranking:draft,p_manager_pin:managerPin});await refresh();status('Ranking saved. New order is active immediately.','ok');}catch(e){status(e.message,'error');}};
