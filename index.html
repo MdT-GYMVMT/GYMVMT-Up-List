@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GYMVMT Up-List</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{font-family:Arial,Helvetica,sans-serif;color:#18212b;background:#f4f6f8}*{box-sizing:border-box}body{margin:0}.wrap{max-width:900px;margin:auto;padding:22px 15px 45px}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}.brand{font-weight:900;letter-spacing:2px}.brand b{color:#e43b45}
+.panel{background:white;border:1px solid #e2e7eb;border-radius:15px;padding:18px;margin:14px 0;box-shadow:0 3px 16px #18212b08}
+h1{font-size:26px;margin:8px 0}h2{font-size:18px;margin:0 0 12px}.muted{color:#687582;font-size:14px}.tiny{font-size:12px;color:#687582}
+input,select{font:inherit;padding:11px;border:1px solid #ccd4dc;border-radius:9px;background:white;max-width:100%}input[type=text],input[type=password],input[type=url]{width:100%;margin:6px 0 12px}
+button{font:inherit;border:0;border-radius:9px;padding:11px 14px;background:#18212b;color:white;font-weight:bold;cursor:pointer}button.primary{background:#e43b45}button.light{background:#e9edf1;color:#18212b}button:disabled{opacity:.4}
+.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.between{justify-content:space-between}.next{font-size:38px;font-weight:900;margin:8px 0 12px;letter-spacing:-1px}.pill{font-size:12px;font-weight:bold;background:#edf1f4;padding:5px 9px;border-radius:30px}
+.person{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 0;border-bottom:1px solid #edf0f2}.person:last-child{border:0}.rank{color:#e43b45;font-weight:900;width:24px}
+.tabs{display:flex;gap:7px;flex-wrap:wrap;margin:14px 0}.tabs button{background:#e9edf1;color:#18212b}.tabs button.active{background:#18212b;color:white}
+.hidden{display:none!important}.notice{padding:11px;border-radius:9px;background:#fff3dc;color:#67480c;font-size:13px;margin-top:12px}.error{background:#ffeded;color:#8a2525}.ok{background:#e8f6ed;color:#205b34}
+.historyrow{padding:10px 0;border-bottom:1px solid #edf0f2;display:flex;justify-content:space-between;gap:12px}.historyrow:last-child{border:0}
+footer{text-align:center;color:#89939c;font-size:12px;margin-top:24px}
+@media(max-width:540px){.next{font-size:32px}.panel{padding:15px}}
+</style></head>
+<body><div class="wrap">
+<header><div class="brand">GYMVMT <b>UP-LIST</b></div><span class="tiny">Shared team rotation</span></header>
+
+<section class="panel" id="setup">
+<h1>Connect your Up-List</h1><p class="muted">Enter your Supabase project details once on this device.</p>
+<label class="tiny">Project URL</label><input id="url" type="url" placeholder="https://your-project.supabase.co">
+<label class="tiny">Publishable key</label><input id="key" type="text" placeholder="sb_publishable_...">
+<button class="primary" id="connect">Connect</button><div id="setupError" class="notice error hidden"></div>
+</section>
+
+<main id="main" class="hidden">
+<section class="panel">
+<div class="row between"><div><div class="tiny">YOUR VIEW</div><h1>Today's rotation</h1></div>
+<select id="role"><option value="FDA">FDA</option><option value="FC">Fitness Consultant</option><option value="Manager">Manager</option></select></div>
+<p class="muted">Choose the view that matches your role. Manager actions require the manager PIN.</p>
+<div id="managerUnlock" class="hidden"><label class="tiny">Manager PIN</label><div class="row"><input id="pin" type="password" placeholder="Enter manager PIN"><button id="unlock" class="light">Unlock</button></div></div>
+</section>
+<section class="panel">
+<div class="tiny">NEXT FITNESS CONSULTANT</div><div class="next" id="nextName">Loading…</div><div class="muted" id="nextInfo"></div>
+<div id="fdaActions" class="hidden" style="margin-top:14px"><button class="primary" id="record">✓ Walk-in received</button></div>
+</section>
+<div class="tabs"><button class="active" data-tab="rotation">Rotation</button><button data-tab="history">Walk-in history</button><button id="managerTab" data-tab="manager" class="hidden">Manager controls</button></div>
+<section class="panel" id="rotation"><h2>Rotation order</h2><div id="rotationList"></div></section>
+<section class="panel hidden" id="history"><h2>Recent walk-ins</h2><p class="tiny">Records are retained when ranking changes or the daily rotation resets.</p><div id="historyList"></div></section>
+<section class="panel hidden" id="manager"><h2>Manager controls</h2><p class="muted">Change the order and save it. Ranking changes apply immediately.</p><div id="rankEditor"></div><div class="row" style="margin-top:12px"><button class="primary" id="saveRank">Save ranking</button><button class="light" id="reset">Reset today's rotation</button></div><h2 style="margin-top:22px">Availability</h2><p class="muted">Unavailable consultants are skipped until marked available again.</p><div id="availability"></div></section>
+<div id="status" class="notice hidden"></div>
+</main><footer>GYMVMT Up-List</footer></div>
+<script>
+(()=>{
+const $=id=>document.getElementById(id);let db=null,data=null,draft=[],managerUnlocked=false,managerPin='';
+const storedUrl=localStorage.getItem('uplist_url')||'',storedKey=localStorage.getItem('uplist_key')||'';
+$('url').value=storedUrl;$('key').value=storedKey;
+function status(t,kind=''){ $('status').textContent=t;$('status').className='notice '+kind;$('status').classList.remove('hidden');}
+function esc(v){return String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+async function rpc(fn,args={}){const {data,error}=await db.rpc(fn,args);if(error)throw error;return data;}
+$('connect').onclick=async()=>{
+ const u=$('url').value.trim(),k=$('key').value.trim();if(!u||!k){$('setupError').textContent='Enter both the Project URL and publishable key.';$('setupError').classList.remove('hidden');return;}
+ localStorage.setItem('uplist_url',u);localStorage.setItem('uplist_key',k);
+ db=window.supabase.createClient(u,k);$('setup').classList.add('hidden');$('main').classList.remove('hidden');
+ try{await refresh();}catch(e){status('Could not load the Up-List: '+e.message,'error');}
+};
+if(storedUrl&&storedKey)$('connect').click();
+async function refresh(){
+ data=await rpc('get_uplist_dashboard');
+ $('nextName').textContent=data.next_up||'No available consultant';
+ $('nextInfo').textContent=data.next_up?'The next walk-in goes to this consultant.':'All consultants are marked unavailable.';
+ $('fdaActions').classList.toggle('hidden',$('role').value!=='FDA');
+ renderRotation();renderHistory();
+ if(managerUnlocked&&$('role').value==='Manager')renderManager();
+}
+function renderRotation(){
+ $('rotationList').innerHTML='';
+ data.ranking.forEach((name,i)=>{const row=document.createElement('div');row.className='person';
+ row.innerHTML=`<div class="row"><span class="rank">${i+1}</span><b>${esc(name)}</b>${data.unavailable.includes(name)?'<span class="pill">Unavailable</span>':''}</div><span class="tiny">${data.counts[name]||0} walk-ins today</span>`;
+ $('rotationList').appendChild(row);});
+}
+function renderHistory(){
+ $('historyList').innerHTML='';
+ if(!data.history.length){$('historyList').innerHTML='<p class="muted">No walk-ins recorded yet.</p>';return;}
+ data.history.forEach(x=>{const el=document.createElement('div');el.className='historyrow';el.innerHTML=`<div><b>${esc(x.consultant)}</b><div class="tiny">${new Date(x.created_at).toLocaleString()}</div></div><span class="pill">Walk-in</span>`;$('historyList').appendChild(el);});
+}
+function renderManager(){
+ $('rankEditor').innerHTML='';
+ draft=[...data.ranking];
+ draft.forEach((name,i)=>{const el=document.createElement('div');el.className='person';el.innerHTML=`<b><span class="rank">${i+1}</span>${esc(name)}</b><div class="row"><button class="light" data-up="${i}" ${i===0?'disabled':''}>↑</button><button class="light" data-down="${i}" ${i===2?'disabled':''}>↓</button></div>`;$('rankEditor').appendChild(el);});
+ $('rankEditor').querySelectorAll('[data-up]').forEach(b=>b.onclick=()=>move(+b.dataset.up,-1));
+ $('rankEditor').querySelectorAll('[data-down]').forEach(b=>b.onclick=()=>move(+b.dataset.down,1));
+ $('availability').innerHTML='';
+ data.ranking.forEach(name=>{const el=document.createElement('label');el.className='person';el.innerHTML=`<span>${esc(name)}</span><span><input type="checkbox" ${data.unavailable.includes(name)?'':'checked'}> Available</span>`;el.querySelector('input').onchange=async e=>{try{await rpc('set_consultant_available',{p_name:name,p_available:e.target.checked,p_manager_pin:managerPin});await refresh();status(name+' availability updated.','ok');}catch(err){status(err.message,'error');}};$('availability').appendChild(el);});
+}
+function move(i,d){[draft[i],draft[i+d]]=[draft[i+d],draft[i]];renderManager();}
+$('role').onchange=()=>{const m=$('role').value==='Manager';$('managerUnlock').classList.toggle('hidden',!m);$('managerTab').classList.toggle('hidden',!m||!managerUnlocked);$('fdaActions').classList.toggle('hidden',$('role').value!=='FDA');if(!m){managerUnlocked=false;managerPin='';}if(m&&managerUnlocked)renderManager();};
+$('unlock').onclick=async()=>{managerPin=$('pin').value;if(!managerPin){status('Enter the manager PIN.','error');return;}try{const ok=await rpc('check_manager_pin',{p_pin:managerPin});if(!ok)throw Error('Incorrect manager PIN.');managerUnlocked=true;$('managerTab').classList.remove('hidden');renderManager();status('Manager controls unlocked on this device.','ok');}catch(e){managerUnlocked=false;status(e.message,'error');}};
+$('saveRank').onclick=async()=>{try{await rpc('set_uplist_ranking',{p_ranking:draft,p_manager_pin:managerPin});await refresh();status('Ranking saved. New order is active immediately.','ok');}catch(e){status(e.message,'error');}};
+$('reset').onclick=async()=>{if(!confirm("Reset today's rotation to the first available consultant? History will be kept."))return;try{await rpc('reset_uplist_day',{p_manager_pin:managerPin});await refresh();status("Today's rotation has been reset. History was kept.",'ok');}catch(e){status(e.message,'error');}};
+$('record').onclick=async()=>{try{const r=await rpc('record_uplist_walkin');await refresh();status('Walk-in recorded for '+r.consultant+'.','ok');}catch(e){status(e.message,'error');}};
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x===b));['rotation','history','manager'].forEach(t=>$(t).classList.toggle('hidden',t!==b.dataset.tab));});
+})();
+</script></body></html>
